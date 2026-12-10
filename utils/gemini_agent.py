@@ -15,10 +15,13 @@ from utils.catalogs import (
 )
 from utils.data_loader import MAPA_CLASES_ES, PROJECT_ROOT
 
+AUTO_MODEL_OPTION = "Auto (mejor modelo disponible)"
+
 MODELOS_GEMINI_DISPONIBLES = [
+    AUTO_MODEL_OPTION,
     "gemini-2.5-flash",
-    "gemini-2.5-pro",
     "gemini-2.0-flash",
+    "gemini-3-flash-preview",
 ]
 
 
@@ -57,32 +60,118 @@ def _traducir_error_gemini(exc: Exception) -> str:
     if "api_key_invalid" in lower or "api key not valid" in lower or "401" in lower or "403" in lower:
         return (
             "La API Key de Gemini fue rechazada o no tiene permisos. "
-            "Verifica tu clave en Google AI Studio (https://aistudio.google.com/apikey)."
+            "Verifica tu clave en Google AI Studio (https://aistudio.google.com/apikey). "
+            f"Detalle: {msg[:220]}"
         )
     if "429" in lower or "quota" in lower or "resource_exhausted" in lower:
         return (
             "Se alcanzó temporalmente el límite de cuota o solicitudes por minuto de tu cuenta Gemini. "
-            "Espera unos segundos o selecciona otro modelo (ej. gemini-2.5-flash)."
+            "Espera unos segundos o selecciona otro modelo en la barra lateral. "
+            f"Detalle: {msg[:220]}"
         )
     if "not found" in lower or "404" in lower:
         return (
-            "El modelo Gemini seleccionado no está disponible para tu clave o región. "
-            "Prueba cambiando a `gemini-2.5-flash`."
+            "Ninguno de los modelos Gemini probados está disponible para tu clave o región. "
+            "Usa el botón 'Probar conexión Gemini' en la barra lateral. "
+            f"Detalle: {msg[:220]}"
         )
     return f"No se pudo completar la consulta con Gemini ({type(exc).__name__}: {msg[:240]})."
 
 
-def probar_conexion_gemini(api_key: str, model_name: str = "gemini-2.5-flash") -> tuple[bool, str]:
-    """Prueba conectividad real con la cuenta Gemini del usuario."""
+def _prioridad_modelo(nombre: str) -> tuple[int, int, str]:
+    low = nombre.lower()
+    # Priorizar modelos flash recientes y evitar variantes experimentales si hay estables
+    es_flash = 0 if "flash" in low and "lite" not in low else (1 if "flash" in low else 2)
+    gen = 0
+    for tag, score in [("gemini-4", 0), ("gemini-3.8", 1), ("gemini-3.5", 2), ("gemini-3", 3), ("gemini-2.5", 4), ("gemini-2.0", 5)]:
+        if tag in low:
+            gen = score
+            break
+    else:
+        gen = 6
+    penalizacion = 1 if ("exp" in low or "preview" in low or "latest" in low) else 0
+    return (es_flash, gen, str(penalizacion) + low)
+
+
+def listar_modelos_disponibles(api_key: str) -> list[str]:
+    """
+    Consulta en vivo los modelos Gemini habilitados para la API Key del usuario
+    que soportan generateContent y los ordena del más recomendado al más general.
+    """
     try:
         client = genai.Client(api_key=api_key)
-        resp = client.models.generate_content(
-            model=model_name,
+        encontrados: list[str] = []
+        excluidos = ("embedding", "tts", "image", "audio", "robotics", "computer-use", "veo", "imagen", "aqa")
+        for m in client.models.list():
+            nombre_raw = getattr(m, "name", "") or ""
+            nombre = nombre_raw.replace("models/", "").strip()
+            low = nombre.lower()
+            if "gemini" not in low or any(ex in low for ex in excluidos):
+                continue
+            acciones = getattr(m, "supported_actions", None) or []
+            if acciones and "generateContent" not in acciones:
+                continue
+            if nombre not in encontrados:
+                encontrados.append(nombre)
+
+        if not encontrados:
+            return MODELOS_GEMINI_DISPONIBLES
+        encontrados.sort(key=_prioridad_modelo)
+        return [AUTO_MODEL_OPTION] + encontrados
+    except Exception:
+        return MODELOS_GEMINI_DISPONIBLES
+
+
+def _generar_con_fallback(
+    api_key: str,
+    model_name: str,
+    contents: Any,
+    config: types.GenerateContentConfig,
+) -> tuple[str, str]:
+    """
+    Ejecuta generate_content usando el modelo elegido (o Auto) y realiza respaldo
+    automático contra los modelos habilitados en la cuenta si ocurre 404/NOT_FOUND.
+    """
+    client = genai.Client(api_key=api_key)
+    disponibles = [m for m in listar_modelos_disponibles(api_key) if m != AUTO_MODEL_OPTION]
+
+    if not model_name or model_name == AUTO_MODEL_OPTION:
+        candidatos = disponibles
+    else:
+        candidatos = [model_name] + [m for m in disponibles if m != model_name]
+
+    ultimo_error: Exception | None = None
+    for idx, modelo in enumerate(candidatos[:6]):
+        try:
+            resp = client.models.generate_content(
+                model=modelo,
+                contents=contents,
+                config=config,
+            )
+            return (resp.text or "").strip(), modelo
+        except Exception as exc:
+            ultimo_error = exc
+            low = str(exc).lower()
+            es_404 = "404" in low or "not found" in low or "is not supported" in low
+            if es_404 and idx < len(candidatos[:6]) - 1:
+                continue
+            raise
+
+    if ultimo_error is not None:
+        raise ultimo_error
+    raise RuntimeError("No se encontraron modelos Gemini disponibles.")
+
+
+def probar_conexion_gemini(api_key: str, model_name: str = AUTO_MODEL_OPTION) -> tuple[bool, str]:
+    """Prueba conectividad real con la cuenta Gemini del usuario."""
+    try:
+        texto, modelo_usado = _generar_con_fallback(
+            api_key=api_key,
+            model_name=model_name,
             contents="Responde únicamente con: OK",
             config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=16),
         )
-        texto = (resp.text or "").strip()
-        return True, f"Conexión verificada con `{model_name}` (respuesta: {texto or 'OK'})."
+        return True, f"Conexión verificada con `{modelo_usado}` (respuesta: {texto or 'OK'})."
     except Exception as exc:
         return False, _traducir_error_gemini(exc)
 
@@ -267,9 +356,9 @@ Estructura tu análisis de manera clara, concisa y accionable usando exactamente
 4. **Acciones Preventivas Priorizadas**: Recomienda 2 o 3 acciones concretas apoyándote en los resultados contrafactuales calculados arriba (citando la reducción estimada en puntos porcentuales cuando aplique)."""
 
     try:
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=model_name,
+        texto, _ = _generar_con_fallback(
+            api_key=api_key,
+            model_name=model_name,
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=construir_contexto_sistema(metricas_test),
@@ -277,7 +366,6 @@ Estructura tu análisis de manera clara, concisa y accionable usando exactamente
                 max_output_tokens=1600,
             ),
         )
-        texto = (response.text or "").strip()
         if not texto:
             return False, "Gemini devolvió una respuesta vacía. Intenta regenerar el análisis."
         return True, texto
@@ -350,9 +438,9 @@ def consultar_agente_chat(
     )
 
     try:
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=model_name,
+        texto, _ = _generar_con_fallback(
+            api_key=api_key,
+            model_name=model_name,
             contents=contents,
             config=types.GenerateContentConfig(
                 system_instruction=system_inst,
@@ -360,7 +448,6 @@ def consultar_agente_chat(
                 max_output_tokens=1500,
             ),
         )
-        texto = (response.text or "").strip()
         if not texto:
             return False, "Gemini no generó texto para esta consulta."
         return True, texto

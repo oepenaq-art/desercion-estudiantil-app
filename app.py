@@ -36,10 +36,12 @@ from utils.eda_views import (
     render_eda_paso3_heatmaps,
 )
 from utils.gemini_agent import (
+    AUTO_MODEL_OPTION,
     MODELOS_GEMINI_DISPONIBLES,
     analizar_prediccion_con_gemini,
     consultar_agente_chat,
     generar_resumen_deterministico,
+    listar_modelos_disponibles,
     probar_conexion_gemini,
     resolver_api_key,
     serializar_contexto_prediccion,
@@ -280,14 +282,22 @@ def render_sidebar(artefacto: dict[str, Any], evaluacion: dict[str, Any]) -> tup
                 "Nunca se almacena en el código ni en Git."
             ),
         )
+        api_key, origen_key = resolver_api_key(st.session_state.get("sidebar_gemini_key", ""))
+        opciones_modelos = MODELOS_GEMINI_DISPONIBLES
+        if api_key:
+            key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
+            modelos_cache = st.session_state.setdefault("gemini_models_cache", {})
+            if key_hash not in modelos_cache:
+                modelos_cache[key_hash] = listar_modelos_disponibles(api_key)
+            opciones_modelos = modelos_cache[key_hash]
+
         modelo_gemini = st.selectbox(
             "Modelo Gemini",
-            options=MODELOS_GEMINI_DISPONIBLES,
+            options=opciones_modelos,
             index=0,
             key="sidebar_gemini_model",
         )
 
-        api_key, origen_key = resolver_api_key(st.session_state.get("sidebar_gemini_key", ""))
         if api_key:
             st.success(f"🟢 Conectado ({origen_key})")
         else:
