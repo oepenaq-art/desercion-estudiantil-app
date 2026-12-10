@@ -1259,7 +1259,8 @@ def render_asistente_ia(
     st.markdown("## 🤖 Asistente IA Conversacional (Gemini)")
     st.caption(
         "Resuelve dudas sobre el funcionamiento de la app, los hallazgos del EDA, el modelo ML, "
-        "el umbral operativo F₂ o la última predicción capturada en el simulador."
+        "el umbral operativo F₂ o la última predicción capturada en el simulador. "
+        "📚 Incluye como contexto la *Guía de Estudio e Informe* completa."
     )
 
     col_ctx, col_clr = st.columns([4, 1])

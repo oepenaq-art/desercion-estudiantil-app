@@ -116,6 +116,8 @@ def main() -> None:
     print("6. Verificando módulo Gemini Agent (sin exponer clave)...")
     sys_ctx = construir_contexto_sistema(evaluacion["metricas_test"])
     assert "HistGradientBoosting" in sys_ctx
+    assert "Guía de Estudio e Informe" in sys_ctx
+    assert "DOCUMENTO GUÍA E INFORME EXPLICATIVO" in sys_ctx
     key, source = resolver_api_key("")
     # En este entorno no debe existir clave configurada por defecto
     assert key is None or isinstance(key, str)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import lru_cache
 import os
 from typing import Any
 
@@ -14,6 +15,19 @@ from utils.catalogs import (
     formatear_codigo_nominal,
 )
 from utils.data_loader import MAPA_CLASES_ES, PROJECT_ROOT
+
+GUIA_ESTUDIO_PATH = PROJECT_ROOT / "data" / "guia_estudio_informe.md"
+
+
+@lru_cache(maxsize=1)
+def cargar_guia_estudio() -> str:
+    """Carga la Guía de Estudio e Informe explicativa del proyecto como contexto adicional."""
+    try:
+        if GUIA_ESTUDIO_PATH.exists():
+            return GUIA_ESTUDIO_PATH.read_text(encoding="utf-8").strip()
+    except Exception:
+        pass
+    return ""
 
 AUTO_MODEL_OPTION = "Auto (mejor modelo disponible)"
 
@@ -224,7 +238,11 @@ REGLAS DE RESPUESTA:
 - No inventes métricas ni códigos que no estén en el contexto recibido.
 - Cuando analices una predicción, distingue con claridad entre alerta operativa preventiva (P(Dropout) >= 24% bajo criterio F2) y clase puntual argmax.
 - Explica el alcance probabilístico: por ejemplo, que una Precision de ~65.2% en el umbral 0.24 significa que ~35% de las alertas corresponden a estudiantes en rezago o que finalmente permanecen/gradúan si reciben apoyo, lo cual es deseable en prevención temprana.
-"""
+""" + (
+        f"\n\nDOCUMENTO GUÍA E INFORME EXPLICATIVO DEL ESTUDIO (REFERENCIA DETALLADA):\n{guia}"
+        if (guia := cargar_guia_estudio())
+        else ""
+    )
 
 
 def serializar_contexto_prediccion(
