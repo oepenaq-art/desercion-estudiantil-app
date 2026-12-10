@@ -35,6 +35,13 @@ from utils.eda_views import (
     render_eda_paso2_nominales_pearson,
     render_eda_paso3_heatmaps,
 )
+from utils.excel_loader import (
+    detectar_etiquetas_estudiantes,
+    extraer_valores_fila_excel,
+    filtrar_indices_por_nombre,
+    generar_excel_plantilla,
+    leer_archivo_estudiantes,
+)
 from utils.gemini_agent import (
     AUTO_MODEL_OPTION,
     MODELOS_GEMINI_DISPONIBLES,
@@ -52,6 +59,7 @@ from utils.model_service import (
     evaluar_estudiante,
     obtener_explainer,
 )
+from utils.welcome_view import render_pantalla_inicio
 
 # ==============================================================================
 # CONFIGURACIÓN DE PÁGINA Y ESTILOS
@@ -174,10 +182,12 @@ def get_artefactos():
 
 
 def _inicializar_estado(plantilla_base: dict[str, Any]) -> None:
+    st.session_state.setdefault("vista_app", "inicio")
+    st.session_state.setdefault("modo_simulador", "manual")
     if "nav_pagina" not in st.session_state:
         st.session_state["nav_pagina"] = PAGINAS[0]
     primer_preset = next(iter(PRESETS_ESTUDIANTES))
-    if "preset_activo" not in st.session_state or st.session_state["preset_activo"] not in PRESETS_ESTUDIANTES:
+    if "preset_activo" not in st.session_state:
         st.session_state["preset_activo"] = primer_preset
         default_overrides = PRESETS_ESTUDIANTES[primer_preset]["overrides"]
         for col, base_val in plantilla_base.items():
@@ -190,6 +200,7 @@ def _inicializar_estado(plantilla_base: dict[str, Any]) -> None:
     st.session_state.setdefault("gemini_analysis_cache", {})
     st.session_state.setdefault("chat_history", [])
     st.session_state.setdefault("gemini_test_status", None)
+    st.session_state.setdefault("excel_resumen_carga", None)
 
 
 def _aplicar_preset(nombre_preset: str, plantilla_base: dict[str, Any]) -> None:
@@ -198,6 +209,46 @@ def _aplicar_preset(nombre_preset: str, plantilla_base: dict[str, Any]) -> None:
     for col, base_val in plantilla_base.items():
         st.session_state[f"f_{col}"] = overrides.get(col, base_val)
     st.session_state["preset_activo"] = nombre_preset
+    st.session_state["excel_resumen_carga"] = None
+    st.session_state.pop("last_eval", None)
+    st.session_state.pop("last_context", None)
+
+
+def _entrar_simulador(modo: str) -> None:
+    st.session_state["vista_app"] = "plataforma"
+    st.session_state["nav_pagina"] = PAGINAS[1]
+    st.session_state["modo_simulador"] = modo
+
+
+def _entrar_plataforma_completa() -> None:
+    st.session_state["vista_app"] = "plataforma"
+    st.session_state["nav_pagina"] = PAGINAS[0]
+
+
+def _volver_inicio() -> None:
+    st.session_state["vista_app"] = "inicio"
+
+
+def _cargar_estudiante_desde_excel(
+    fila: pd.Series,
+    etiqueta_estudiante: str,
+    plantilla_base: dict[str, Any],
+    columnas_modelo: list[str],
+    opciones_nominales: dict[str, list[int]],
+) -> None:
+    valores, resumen = extraer_valores_fila_excel(
+        fila=fila,
+        plantilla_base=plantilla_base,
+        columnas_modelo=columnas_modelo,
+        opciones_nominales=opciones_nominales,
+    )
+    for col, val in valores.items():
+        st.session_state[f"f_{col}"] = val
+    st.session_state["preset_activo"] = f"📥 Excel: {etiqueta_estudiante}"
+    st.session_state["excel_resumen_carga"] = {
+        "estudiante": etiqueta_estudiante,
+        **resumen,
+    }
     st.session_state.pop("last_eval", None)
     st.session_state.pop("last_context", None)
 
@@ -252,7 +303,15 @@ def _registrar_y_evaluar(
 def render_sidebar(artefacto: dict[str, Any], evaluacion: dict[str, Any]) -> tuple[str | None, str]:
     with st.sidebar:
         st.markdown("## 🎓 Alerta Temprana IA")
-        st.caption("Predicción de Deserción en Educación Superior")
+        st.caption("Universidad EIA · Educación Superior")
+
+        if st.session_state.get("vista_app", "inicio") != "inicio":
+            st.button(
+                "🏛️ Volver a Pantalla de Inicio",
+                on_click=_volver_inicio,
+                width="stretch",
+                key="sidebar_btn_home",
+            )
 
         metricas_test = evaluacion["metricas_test"]
         umbral_pct = artefacto["umbral_alerta_dropout"] * 100
@@ -662,35 +721,150 @@ def render_simulador_prediccion(
 
     plantilla_base = artefacto["plantilla_base"]
 
-    # Escenarios rápidos (Presets) mediante on_click callbacks seguros (fila de 3 + fila de 2 para evitar truncamiento)
-    st.markdown("**Escenarios rápidos de prueba:**")
-    nombres_presets = list(PRESETS_ESTUDIANTES.keys())
-    fila1 = st.columns(3)
-    for i in range(3):
-        fila1[i].button(
-            nombres_presets[i],
-            key=f"btn_preset_{i}",
-            on_click=_aplicar_preset,
-            args=(nombres_presets[i], plantilla_base),
-            width="stretch",
-        )
-    fila2 = st.columns(2)
-    for j, i in enumerate(range(3, len(nombres_presets))):
-        fila2[j].button(
-            nombres_presets[i],
-            key=f"btn_preset_{i}",
-            on_click=_aplicar_preset,
-            args=(nombres_presets[i], plantilla_base),
-            width="stretch",
-        )
-    activo = st.session_state.get("preset_activo", "")
-    if activo in PRESETS_ESTUDIANTES:
-        st.caption(f"Perfil precargado: **{activo}** — {PRESETS_ESTUDIANTES[activo]['descripcion']}")
-
     # Opciones válidas ordenadas para variables nominales
     opciones_nominales = {
         col: sorted([int(x) for x in df[col].unique()]) for col in VARS_NOMINALES
     }
+
+    # Selector entre Ingreso Manual y Carga desde Excel con búsqueda por nombre
+    modos_etiquetas = {
+        "manual": "✍️ Ingreso Manual / Escenarios",
+        "excel": "📥 Cargar Excel y Buscar por Nombre",
+    }
+    modo_actual = st.segmented_control(
+        "Modo de ingreso de datos:",
+        options=["manual", "excel"],
+        format_func=lambda m: modos_etiquetas[m],
+        selection_mode="single",
+        key="modo_simulador",
+        width="stretch",
+    )
+    if not modo_actual:
+        modo_actual = "manual"
+
+    if modo_actual == "excel":
+        with st.container(border=True):
+            st.markdown("#### 📥 Carga masiva desde Excel / CSV con búsqueda por Nombres y Apellidos")
+            c_up, c_dl = st.columns([1.45, 1.0])
+            with c_up:
+                archivo_subido = st.file_uploader(
+                    "Sube tu archivo Excel (.xlsx, .xls) o CSV con los estudiantes",
+                    type=["xlsx", "xls", "csv"],
+                    key="excel_uploader",
+                )
+            with c_dl:
+                st.markdown("")
+                st.download_button(
+                    "⬇️ Descargar plantilla Excel (.xlsx)",
+                    data=generar_excel_plantilla(plantilla_base, artefacto["columnas_entrada"]),
+                    file_name="plantilla_estudiantes_EIA.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    width="stretch",
+                    help="Incluye 6 estudiantes de ejemplo con columnas Documento, Nombres, Apellidos y las 36 variables del modelo.",
+                )
+
+            if archivo_subido is not None:
+                firma_archivo = f"{archivo_subido.name}:{archivo_subido.size}"
+                if st.session_state.get("excel_firma_actual") != firma_archivo:
+                    try:
+                        df_leido = leer_archivo_estudiantes(archivo_subido, archivo_subido.name)
+                        cols_nom, etiquetas_est = detectar_etiquetas_estudiantes(df_leido)
+                        st.session_state["excel_df"] = df_leido
+                        st.session_state["excel_cols_nom"] = cols_nom
+                        st.session_state["excel_etiquetas"] = etiquetas_est
+                        st.session_state["excel_firma_actual"] = firma_archivo
+                        st.session_state["excel_nombre_archivo"] = archivo_subido.name
+                    except Exception as exc:
+                        st.error(f"No se pudo leer el archivo `{archivo_subido.name}`: {exc}")
+                        st.session_state["excel_df"] = None
+
+            df_excel = st.session_state.get("excel_df")
+            if df_excel is not None:
+                etiquetas_est = st.session_state["excel_etiquetas"]
+                cols_nom = st.session_state.get("excel_cols_nom", [])
+                nombre_arch = st.session_state.get("excel_nombre_archivo", "")
+                st.success(
+                    f"Archivo **{nombre_arch}**: **{len(df_excel)} estudiantes** cargados"
+                    + (f" (búsqueda por: `{', '.join(cols_nom)}`)." if cols_nom else ".")
+                )
+
+                c_busq, c_sel = st.columns([1.0, 1.35])
+                with c_busq:
+                    consulta_nombre = st.text_input(
+                        "🔎 Buscar por nombres o apellidos",
+                        placeholder="Ej. María Gómez",
+                        key="excel_search_query",
+                    )
+                indices_filtrados = filtrar_indices_por_nombre(etiquetas_est, consulta_nombre)
+
+                if indices_filtrados:
+                    with c_sel:
+                        idx_sel = st.selectbox(
+                            f"Coincidencias ({len(indices_filtrados)})",
+                            options=indices_filtrados,
+                            format_func=lambda idx: etiquetas_est[idx],
+                            key="excel_selected_idx",
+                        )
+
+                    with st.expander("👁️ Ver fila original del Excel seleccionada", expanded=False):
+                        st.dataframe(df_excel.iloc[[idx_sel]], width="stretch", hide_index=True)
+
+                    st.button(
+                        "📥 Cargar datos del estudiante en el formulario y Evaluar Riesgo",
+                        type="primary",
+                        on_click=_cargar_estudiante_desde_excel,
+                        args=(
+                            df_excel.iloc[idx_sel],
+                            etiquetas_est[idx_sel],
+                            plantilla_base,
+                            artefacto["columnas_entrada"],
+                            opciones_nominales,
+                        ),
+                        width="stretch",
+                        key="btn_cargar_fila_excel",
+                    )
+                else:
+                    st.warning("No hay estudiantes que coincidan con ese nombre o apellido. Prueba con otra palabra.")
+
+        resumen_xls = st.session_state.get("excel_resumen_carga")
+        if resumen_xls:
+            st.info(
+                f"📌 **Estudiante cargado desde Excel:** **{resumen_xls['estudiante']}** — "
+                f"**{resumen_xls['variables_cargadas']}/{resumen_xls['total_variables']}** variables leídas del archivo"
+                + (
+                    f" ({len(resumen_xls['variables_completadas'])} completadas con mediana/moda poblacional). "
+                    if resumen_xls["variables_completadas"]
+                    else ". "
+                )
+                + "Puedes ajustar cualquier valor manualmente abajo si lo necesitas."
+            )
+            if resumen_xls["advertencias"]:
+                st.caption("Avisos de formato: " + " · ".join(resumen_xls["advertencias"][:4]))
+    else:
+        # Escenarios rápidos (Presets) mediante on_click callbacks seguros (fila de 3 + fila de 2 para evitar truncamiento)
+        st.markdown("**Escenarios rápidos de prueba:**")
+        nombres_presets = list(PRESETS_ESTUDIANTES.keys())
+        fila1 = st.columns(3)
+        for i in range(3):
+            fila1[i].button(
+                nombres_presets[i],
+                key=f"btn_preset_{i}",
+                on_click=_aplicar_preset,
+                args=(nombres_presets[i], plantilla_base),
+                width="stretch",
+            )
+        fila2 = st.columns(2)
+        for j, i in enumerate(range(3, len(nombres_presets))):
+            fila2[j].button(
+                nombres_presets[i],
+                key=f"btn_preset_{i}",
+                on_click=_aplicar_preset,
+                args=(nombres_presets[i], plantilla_base),
+                width="stretch",
+            )
+        activo = st.session_state.get("preset_activo", "")
+        if activo in PRESETS_ESTUDIANTES:
+            st.caption(f"Perfil precargado: **{activo}** — {PRESETS_ESTUDIANTES[activo]['descripcion']}")
 
     with st.form("form_prediccion_estudiante"):
         st.markdown("#### 1. Rendimiento Académico del Primer Año (Variables de mayor impacto)")
@@ -1334,6 +1508,14 @@ def main() -> None:
     _asegurar_evaluacion_inicial(artefacto, explainer)
 
     api_key, modelo_gemini = render_sidebar(artefacto, evaluacion)
+
+    if st.session_state.get("vista_app", "inicio") == "inicio":
+        render_pantalla_inicio(
+            on_ir_manual=lambda: _entrar_simulador("manual"),
+            on_ir_excel=lambda: _entrar_simulador("excel"),
+            on_ir_plataforma=_entrar_plataforma_completa,
+        )
+        return
 
     pagina_activa = st.segmented_control(
         "Navegación principal",

@@ -5,19 +5,28 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from PIL import Image
 import shap
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from utils.catalogs import NOMINAL_CATALOGS, PRESETS_ESTUDIANTES
-from utils.data_loader import VARS_DISCRETAS, VARS_ORDINALES, cargar_dataset
+from utils.data_loader import VARS_DISCRETAS, VARS_NOMINALES, VARS_ORDINALES, cargar_dataset
 from utils.eda_views import (
     calcular_correlaciones_pearson_eda,
     calcular_datos_riesgo_2sem,
     calcular_heatmaps_paso3,
     calcular_tablas_paso1,
 )
+from utils.excel_loader import (
+    detectar_etiquetas_estudiantes,
+    extraer_valores_fila_excel,
+    filtrar_indices_por_nombre,
+    generar_excel_plantilla,
+    leer_archivo_estudiantes,
+)
+from utils.welcome_view import WATERCOLOR_PATH, _construir_html_banner_acuarela
 from utils.gemini_agent import (
     construir_contexto_sistema,
     generar_resumen_deterministico,
@@ -121,6 +130,37 @@ def main() -> None:
     key, source = resolver_api_key("")
     # En este entorno no debe existir clave configurada por defecto
     assert key is None or isinstance(key, str)
+
+    print("7. Verificando acuarela EIA, pantalla de inicio y flujo Excel con búsqueda por nombre...")
+    assert WATERCOLOR_PATH.exists(), f"Falta imagen acuarela en {WATERCOLOR_PATH}"
+    assert WATERCOLOR_PATH.stat().st_size < 400_000
+    with Image.open(WATERCOLOR_PATH) as im:
+        assert im.width >= 1000 and im.height >= 500
+    html_portada = _construir_html_banner_acuarela("ZmFrZQ==")
+    assert "UNIVERSIDAD EIA" in html_portada or "Universidad EIA" in html_portada
+    assert "walkInLeft" in html_portada and "walkOutRight" in html_portada
+
+    xls_bytes = generar_excel_plantilla(artefacto["plantilla_base"], artefacto["columnas_entrada"])
+    df_xls = leer_archivo_estudiantes(xls_bytes, "plantilla_estudiantes_EIA.xlsx")
+    assert len(df_xls) == 6
+    cols_nom, etiquetas = detectar_etiquetas_estudiantes(df_xls)
+    assert cols_nom == ["Nombres", "Apellidos"]
+    idx_maria = filtrar_indices_por_nombre(etiquetas, "maria gomez")
+    assert len(idx_maria) == 1 and "María Fernanda" in etiquetas[idx_maria[0]]
+
+    opciones_nom = {col: sorted([int(x) for x in df[col].unique()]) for col in VARS_NOMINALES}
+    vals_xls, res_xls = extraer_valores_fila_excel(
+        df_xls.iloc[idx_maria[0]],
+        artefacto["plantilla_base"],
+        artefacto["columnas_entrada"],
+        opciones_nom,
+    )
+    assert res_xls["variables_cargadas"] == 36
+    df_xls_in = construir_dataframe_entrada(vals_xls, artefacto["plantilla_base"], artefacto["columnas_entrada"])
+    eval_xls = evaluar_estudiante(df_xls_in, artefacto, explainer)
+    assert eval_xls["probabilidades"]["Dropout"] > 0.90
+    ctx_xls = serializar_contexto_prediccion(eval_xls, perfil_nombre=f"📥 Excel: {etiquetas[idx_maria[0]]}")
+    assert "María Fernanda" in ctx_xls["origen_perfil"]
 
     print("✅ TODAS LAS PRUEBAS DE VERIFICACIÓN PASARON CORRECTAMENTE.")
 
