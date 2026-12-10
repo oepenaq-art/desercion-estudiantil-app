@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -563,62 +564,86 @@ def _render_graficos_prediccion(resultado: dict[str, Any]) -> None:
         st.plotly_chart(fig_g, width="stretch")
 
 
-def _render_shap_y_contrafactuales(resultado: dict[str, Any]) -> None:
-    col_shap, col_cf = st.columns([1.25, 1.0])
+def _render_shap_y_contrafactuales(resultado: dict[str, Any], origen_perfil: str = "Estudiante evaluado") -> None:
+    st.markdown("### 🔍 Explicación Individual SHAP (¿Qué variables pesan en este estudiante?)")
+    st.caption(
+        "Gráfico tipo **Waterfall** (idéntico al del notebook): parte del valor base poblacional `E[f(X)]` en *log-odds* "
+        "y muestra cómo cada variable empuja la predicción en **rojo (+ riesgo de deserción)** o **azul (− protección)** hasta `f(x)`."
+    )
 
-    with col_shap:
-        st.markdown("#### 🔍 Explicabilidad Local SHAP (Top 10 Factores)")
-        top10 = resultado["shap_df"].head(10).sort_values("Abs_SHAP", ascending=True)
-        colores_s = ["#d9534f" if v >= 0 else "#2b7bba" for v in top10["SHAP_Value"]]
+    c_opt1, c_opt2, c_opt3 = st.columns([1.4, 1.1, 1.0])
+    modo_etiquetas = c_opt1.radio(
+        "Etiquetas de variables:",
+        options=["Español legible", "Nombres técnicos del notebook"],
+        horizontal=True,
+        key="shap_wf_labels",
+    )
+    modo_valores = c_opt2.radio(
+        "Valores mostrados:",
+        options=["Valores reales del estudiante", "Z-scores (notebook)"],
+        horizontal=True,
+        key="shap_wf_values",
+    )
+    max_display = c_opt3.selectbox(
+        "Variables visibles (Top):",
+        options=[8, 10, 12, 15],
+        index=1,
+        key="shap_wf_max_display",
+    )
 
-        fig_s = go.Figure(
-            go.Bar(
-                x=top10["SHAP_Value"],
-                y=top10["Variable_ES"],
-                orientation="h",
-                marker_color=colores_s,
-                text=[f"{v:+.3f}" for v in top10["SHAP_Value"]],
-                textposition="outside",
-                hovertemplate="<b>%{y}</b><br>Impacto SHAP (log-odds): <b>%{x:+.4f}</b><extra></extra>",
-            )
-        )
-        fig_s.add_vline(x=0, line_color="#0F172A", line_width=1.2)
-        max_abs = max(float(top10["Abs_SHAP"].max()), 0.2) * 1.28
-        fig_s.update_layout(
-            title=dict(
-                text=f"Desplazamiento en log-odds sobre base ({resultado['shap_base_log_odds']:+.2f})",
-                font=dict(size=13),
-            ),
-            xaxis=dict(
-                title="← Protege contra abandono | Aumenta riesgo →",
-                range=[-max_abs, max_abs],
-                showgrid=True,
-                gridcolor="#F1F5F9",
-            ),
-            height=410,
-            margin=dict(l=15, r=30, t=48, b=40),
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="#FFFFFF",
-        )
-        st.plotly_chart(fig_s, width="stretch")
-        st.caption(
-            "Nota: En `HistGradientBoosting`, los valores SHAP operan en escala *log-odds* (margen previo al *softmax*)."
-        )
+    arr = resultado["shap_raw_arrays"]
+    feat_names = (
+        arr["feature_names_es"]
+        if modo_etiquetas == "Español legible"
+        else arr["feature_names_raw"]
+    )
+    # Acortar etiquetas muy largas para evitar desborde horizontal en matplotlib waterfall
+    feat_names_plot = [f[:44] + "…" if len(f) > 45 else f for f in feat_names]
+    data_vals = (
+        arr["data_real"]
+        if modo_valores == "Valores reales del estudiante"
+        else arr["data_scaled"]
+    )
 
-    with col_cf:
-        st.markdown("#### 🛠️ Simulación Contrafactual (*What-If*)")
-        st.caption(
-            "Calcula en vivo cómo cambia `P(Dropout)` al aplicar intervenciones institucionales sobre este estudiante:"
-        )
-        p_actual = resultado["probabilidades"]["Dropout"] * 100
-        for cf in resultado["contrafactuales"]:
-            p_nueva = cf["prob_dropout_nueva"] * 100
-            delta = cf["delta_pp"]
-            badge = "✅ Baja del umbral 24%" if not cf["alerta_despues"] else "⚠️ Sigue en alerta"
-            color_delta = "#16a34a" if delta < -0.5 else ("#dc2626" if delta > 0.5 else "#64748B")
+    explicacion = shap.Explanation(
+        values=arr["values"],
+        base_values=arr["base_value"],
+        data=data_vals,
+        feature_names=feat_names_plot,
+    )
+
+    plt.close("all")
+    fig_wf = plt.figure(figsize=(10.5, 5.8))
+    shap.plots.waterfall(explicacion, max_display=int(max_display), show=False)
+    fig_wf = plt.gcf()
+    titulo_limpio = re.sub(r"[^\w\sáéíóúÁÉÍÓÚñÑüÜ.:/\-()]+", "", str(origen_perfil).replace("📥 Excel: ", "")).strip()
+    fig_wf.suptitle(
+        f"Explicación Individual SHAP — {titulo_limpio or 'Estudiante evaluado'}",
+        fontsize=12.5,
+        fontweight="bold",
+        y=1.02,
+    )
+    fig_wf.tight_layout()
+    st.pyplot(fig_wf, width="stretch")
+    plt.close(fig_wf)
+
+    st.divider()
+    st.markdown("#### 🛠️ Simulación Contrafactual (*What-If*)")
+    st.caption(
+        "Calcula en vivo cómo cambia `P(Dropout)` al aplicar intervenciones institucionales sobre este estudiante:"
+    )
+    p_actual = resultado["probabilidades"]["Dropout"] * 100
+    cfs = resultado["contrafactuales"]
+    cols_cf = st.columns(2)
+    for idx_cf, cf in enumerate(cfs):
+        p_nueva = cf["prob_dropout_nueva"] * 100
+        delta = cf["delta_pp"]
+        badge = "✅ Baja del umbral 24%" if not cf["alerta_despues"] else "⚠️ Sigue en alerta"
+        color_delta = "#16a34a" if delta < -0.5 else ("#dc2626" if delta > 0.5 else "#64748B")
+        with cols_cf[idx_cf % 2]:
             st.markdown(
                 f"""
-                <div class="cf-card" style="margin-bottom:0.65rem;">
+                <div class="cf-card" style="margin-bottom:0.75rem;">
                     <div style="display:flex; justify-content:space-between; align-items:center;">
                         <b style="color:#0F172A; font-size:0.93rem;">{cf['titulo']}</b>
                         <span style="font-size:0.78rem; font-weight:700; color:{color_delta};">{delta:+.2f} pp</span>
@@ -1107,9 +1132,12 @@ def render_simulador_prediccion(
 
         _render_graficos_prediccion(res)
         st.divider()
-        _render_bloque_agente_prediccion(api_key, modelo_gemini, evaluacion["metricas_test"])
+        _render_shap_y_contrafactuales(
+            res,
+            origen_perfil=st.session_state.get("last_context", {}).get("origen_perfil", "Estudiante evaluado"),
+        )
         st.divider()
-        _render_shap_y_contrafactuales(res)
+        _render_bloque_agente_prediccion(api_key, modelo_gemini, evaluacion["metricas_test"])
 
 
 # ==============================================================================

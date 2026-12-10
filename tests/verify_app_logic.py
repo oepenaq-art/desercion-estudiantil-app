@@ -162,6 +162,21 @@ def main() -> None:
     ctx_xls = serializar_contexto_prediccion(eval_xls, perfil_nombre=f"📥 Excel: {etiquetas[idx_maria[0]]}")
     assert "María Fernanda" in ctx_xls["origen_perfil"]
 
+    # Verificar render oficial de shap.plots.waterfall estilo notebook
+    arr = eval_xls["shap_raw_arrays"]
+    exp_wf = shap.Explanation(
+        values=arr["values"],
+        base_values=arr["base_value"],
+        data=arr["data_real"],
+        feature_names=arr["feature_names_es"],
+    )
+    plt.close("all")
+    fig_wf = plt.figure(figsize=(10.5, 5.8))
+    shap.plots.waterfall(exp_wf, max_display=10, show=False)
+    fig_wf = plt.gcf()
+    assert len(fig_wf.axes) >= 1
+    plt.close(fig_wf)
+
     print("✅ TODAS LAS PRUEBAS DE VERIFICACIÓN PASARON CORRECTAMENTE.")
 
 

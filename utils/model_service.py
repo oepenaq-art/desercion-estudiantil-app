@@ -153,20 +153,36 @@ def _extraer_shap_clase_dropout(
 
 def calcular_shap_individual(
     df_entrada: pd.DataFrame, artefacto: dict[str, Any], explainer: shap.TreeExplainer
-) -> tuple[float, pd.DataFrame]:
+) -> tuple[float, pd.DataFrame, dict[str, Any]]:
     """Calcula las contribuciones SHAP individuales para la clase Dropout (clase 2)."""
     pipeline = artefacto["pipeline"]
     nombres_features = artefacto["nombres_features"]
+    df_ing = pipeline.named_steps["ingenieria"].transform(df_entrada)
     X_proc = pipeline[:-1].transform(df_entrada)
+    x_scaled = np.asarray(X_proc)[0]
+
+    # Extraer valores reales del estudiante antes de StandardScaler para lectura intuitiva
+    nombres_prefijo = pipeline.named_steps["preprocesamiento"].get_feature_names_out()
+    fila_ing = df_ing.iloc[0]
+    valores_reales = []
+    for idx, nom_pref in enumerate(nombres_prefijo):
+        pref, col_limpia = nom_pref.split("__", 1)
+        if pref in {"num", "bin"} and col_limpia in fila_ing.index:
+            valores_reales.append(float(fila_ing[col_limpia]))
+        else:
+            valores_reales.append(float(x_scaled[idx]))
+    x_real = np.asarray(valores_reales, dtype=float)
 
     shap_raw = explainer.shap_values(X_proc)
     shap_vec, base_val = _extraer_shap_clase_dropout(shap_raw, explainer.expected_value)
+    nombres_es = [formatear_feature_shap(v) for v in nombres_features]
 
     df_shap = pd.DataFrame(
         {
             "Variable_Raw": nombres_features,
-            "Variable_ES": [formatear_feature_shap(v) for v in nombres_features],
-            "Valor_Transformado": np.asarray(X_proc)[0],
+            "Variable_ES": nombres_es,
+            "Valor_Real": x_real,
+            "Valor_Transformado": x_scaled,
             "SHAP_Value": shap_vec,
         }
     )
@@ -177,7 +193,16 @@ def calcular_shap_individual(
         "Reduce riesgo (protege)",
     )
     df_shap = df_shap.sort_values("Abs_SHAP", ascending=False).reset_index(drop=True)
-    return base_val, df_shap
+
+    shap_raw_arrays = {
+        "values": np.asarray(shap_vec, dtype=float),
+        "base_value": float(base_val),
+        "data_scaled": x_scaled,
+        "data_real": x_real,
+        "feature_names_raw": list(nombres_features),
+        "feature_names_es": nombres_es,
+    }
+    return base_val, df_shap, shap_raw_arrays
 
 
 def simular_contrafactuales(
@@ -306,7 +331,7 @@ def evaluar_estudiante(
     cols_ing = NUEVAS_CONTINUAS + NUEVAS_DISCRETAS + NUEVAS_BINARIAS
     vars_derivadas = {c: float(df_ing.iloc[0][c]) for c in cols_ing}
 
-    base_shap, shap_df = calcular_shap_individual(df_entrada, artefacto, explainer)
+    base_shap, shap_df, shap_raw_arrays = calcular_shap_individual(df_entrada, artefacto, explainer)
     contrafactuales = simular_contrafactuales(
         df_entrada, pipeline, umbral, prob_dict["Dropout"]
     )
@@ -320,6 +345,7 @@ def evaluar_estudiante(
         "vars_derivadas": vars_derivadas,
         "shap_base_log_odds": base_shap,
         "shap_df": shap_df,
+        "shap_raw_arrays": shap_raw_arrays,
         "contrafactuales": contrafactuales,
         "entrada_df": df_entrada.copy(),
     }
