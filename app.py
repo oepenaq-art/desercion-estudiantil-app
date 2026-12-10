@@ -1507,8 +1507,6 @@ def main() -> None:
     _inicializar_estado(artefacto["plantilla_base"])
     _asegurar_evaluacion_inicial(artefacto, explainer)
 
-    api_key, modelo_gemini = render_sidebar(artefacto, evaluacion)
-
     if st.session_state.get("vista_app", "inicio") == "inicio":
         render_pantalla_inicio(
             on_ir_manual=lambda: _entrar_simulador("manual"),
@@ -1516,6 +1514,8 @@ def main() -> None:
             on_ir_plataforma=_entrar_plataforma_completa,
         )
         return
+
+    api_key, modelo_gemini = render_sidebar(artefacto, evaluacion)
 
     pagina_activa = st.segmented_control(
         "Navegación principal",

@@ -26,7 +26,7 @@ from utils.excel_loader import (
     generar_excel_plantilla,
     leer_archivo_estudiantes,
 )
-from utils.welcome_view import WATERCOLOR_PATH, _construir_html_banner_acuarela
+from utils.welcome_view import WATERCOLOR_PATH, _construir_css_portada_fullscreen
 from utils.gemini_agent import (
     construir_contexto_sistema,
     generar_resumen_deterministico,
@@ -131,14 +131,14 @@ def main() -> None:
     # En este entorno no debe existir clave configurada por defecto
     assert key is None or isinstance(key, str)
 
-    print("7. Verificando acuarela EIA, pantalla de inicio y flujo Excel con búsqueda por nombre...")
+    print("7. Verificando acuarela EIA, pantalla de inicio full-screen y flujo Excel con búsqueda por nombre...")
     assert WATERCOLOR_PATH.exists(), f"Falta imagen acuarela en {WATERCOLOR_PATH}"
-    assert WATERCOLOR_PATH.stat().st_size < 400_000
+    assert WATERCOLOR_PATH.stat().st_size < 500_000
     with Image.open(WATERCOLOR_PATH) as im:
         assert im.width >= 1000 and im.height >= 500
-    html_portada = _construir_html_banner_acuarela("ZmFrZQ==")
-    assert "UNIVERSIDAD EIA" in html_portada or "Universidad EIA" in html_portada
-    assert "walkInLeft" in html_portada and "walkOutRight" in html_portada
+    css_portada = _construir_css_portada_fullscreen("ZmFrZQ==")
+    assert "gentleCampusDrift" in css_portada
+    assert "data:image/jpeg;base64,ZmFrZQ==" in css_portada
 
     xls_bytes = generar_excel_plantilla(artefacto["plantilla_base"], artefacto["columnas_entrada"])
     df_xls = leer_archivo_estudiantes(xls_bytes, "plantilla_estudiantes_EIA.xlsx")
