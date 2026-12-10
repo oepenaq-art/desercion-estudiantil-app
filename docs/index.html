@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alerta Temprana de Deserción Estudiantil — ML + SHAP + Gemini</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --accent: #1d4ed8;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+    }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 2.5rem 1.25rem;
+    }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+      color: #fff;
+      padding: 2.2rem;
+      border-radius: 16px;
+      margin-bottom: 1.8rem;
+    }
+    .hero h1 { margin: 0 0 0.6rem 0; font-size: 1.9rem; }
+    .hero p { margin: 0 0 1.4rem 0; color: #e2e8f0; }
+    .btn {
+      display: inline-block;
+      background: #2563eb;
+      color: #fff;
+      text-decoration: none;
+      font-weight: 600;
+      padding: 0.72rem 1.25rem;
+      border-radius: 10px;
+      margin-right: 0.65rem;
+      margin-bottom: 0.5rem;
+    }
+    .btn.secondary {
+      background: rgba(255,255,255,0.14);
+      border: 1px solid rgba(255,255,255,0.28);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.6rem;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.15rem;
+    }
+    .metric { font-size: 1.55rem; font-weight: 800; color: var(--accent); }
+    .label { font-size: 0.85rem; color: var(--muted); }
+    .note {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 12px;
+      padding: 1.1rem 1.25rem;
+      font-size: 0.94rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="hero">
+      <h1>Sistema de Alerta Temprana de Deserción Estudiantil</h1>
+      <p>
+        Aplicación interactiva en Python + Streamlit con <strong>HistGradientBoosting (Tuned)</strong>,
+        EDA completo del notebook, explicabilidad local/global <strong>SHAP</strong>, escenarios contrafactuales
+        y un <strong>Agente IA conectado a Gemini</strong>.
+      </p>
+      <!-- Actualiza este enlace con tu URL pública de Streamlit Community Cloud -->
+      <a class="btn" href="https://share.streamlit.io" target="_blank" rel="noopener">🚀 Abrir App en Streamlit Community Cloud</a>
+      <a class="btn secondary" href="https://github.com/oepenaq-art" target="_blank" rel="noopener">📦 Repositorio en GitHub (oepenaq-art)</a>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <div class="metric">4,424</div>
+        <div class="label">Estudiantes analizados (36 variables, 0 nulos)</div>
+      </div>
+      <div class="card">
+        <div class="metric">0.9068</div>
+        <div class="label">PR-AUC en Test Set (2.8× sobre prevalencia base)</div>
+      </div>
+      <div class="card">
+        <div class="metric">90.49%</div>
+        <div class="label">Sensibilidad (Recall) en umbral F₂ τ = 24%</div>
+      </div>
+      <div class="card">
+        <div class="metric">SHAP + Gemini</div>
+        <div class="label">Interpretabilidad + análisis automático por estudiante</div>
+      </div>
+    </section>
+
+    <section class="note">
+      <strong>Nota técnica de despliegue:</strong> GitHub Pages sirve únicamente páginas estáticas.
+      La aplicación completa en Python ejecuta su servidor ML, explicabilidad SHAP y comunicación privada
+      con Gemini en <strong>Streamlit Community Cloud</strong> (conectado directamente al repositorio de
+      <code>oepenaq-art</code>). Consulta el archivo <code>README.md</code> para los pasos de publicación en 2 minutos.
+    </section>
+  </div>
+</body>
+</html>
